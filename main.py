@@ -179,8 +179,23 @@ class Bot:
         return None
 
     def on_batch(self, state, batch):
-        px = state.close(self.symbol)
-        if px is None:
+        # Validate this batch's bar before trusting it: every price field
+        # must be present and positive.  A malformed bar is skipped (it
+        # never enters the SMA history and never produces an order), but
+        # its fills are still reconciled so earlier orders settle.
+        bar = next((b for b in batch.get("bars", [])
+                    if b.get("symbol") == self.symbol), None)
+        if bar is None:
+            self.reconcile(batch)
+            return []
+        try:
+            px = int(bar["c"])
+            o_px, h_px, l_px = int(bar["o"]), int(bar["h"]), int(bar["l"])
+        except (KeyError, TypeError, ValueError):
+            self.reconcile(batch)
+            return []
+        if px <= 0 or o_px <= 0 or h_px <= 0 or l_px <= 0:
+            self.reconcile(batch)
             return []
         self.closes.append(px)
         if state.warming_up:
